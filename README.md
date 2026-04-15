@@ -1,45 +1,119 @@
 # ZimShire Frontend
 
-A highly optimized, production-ready React/Next.js frontend engineered for the ZimShire AI investment research platform. It leverages the Vercel AI SDK to seamlessly consume an OpenAI-compatible SSE stream from our FastAPI backend, ensuring native 60fps streaming and zero DOM-latency.
+A production-ready Next.js 15 chat interface for the ZimShire AI investment research platform.
 
 ## Tech Stack
 
-- **Framework**: Next.js 15 (App Router)
-- **Styling**: Tailwind CSS (v4) with dark-mode native Glassmorphism + shadcn/ui components
-- **Streaming State**: Vercel AI SDK (`useChat`)
-- **Authentication**: NextAuth.js
-- **Markdown & Tables**: `react-markdown` + `remark-gfm`
-- **Animations**: Framer Motion
-- **Caching**: SWR (Stale-While-Revalidate) for high-performance sidebar loading
+| Layer | Technology |
+|-------|-----------|
+| Framework | Next.js 15 (App Router) |
+| Streaming | Custom SSE parser + Vercel AI SDK `useChat` |
+| Auth | NextAuth.js v4 (CredentialsProvider) |
+| Styling | Tailwind CSS v4 + shadcn/ui |
+| Markdown | `react-markdown` + `remark-gfm` |
+| Animations | Framer Motion |
+| Data fetching | SWR (stale-while-revalidate) |
+| Toasts | Sonner |
 
-## Core Features
+## Functionality
 
-- **Blazing Fast Streaming**: Engineered with a custom SSE-stream parser mapped directly to React state. Components are heavily memoized (`React.memo`) to prevent re-parsing heavy Markdown objects, achieving native zero-latency typing.
-- **Dynamic "Thinking" Badges**: Listens to LangGraph `"status"` packets from the backend and translates them into an animated pulse ring (`Loader2`) directly above the active chat to provide deep transparency on the AI's research cycle.
-- **Agent Memory**: Fully synchronized SQL conversations! Chats are intelligently named based on initial queries and perfectly handle `CASCADE` deletions through native UI trash toggles.
-- **NextAuth Secure Proxy**: Fully offloads key management by utilizing Next.js intermediate `/api/*` proxies. It intercepts unauthenticated requests and natively injects the hidden server `BACKEND_API_KEY` to protect backend secrets from the browser context.
-- **Thumbs Integration**: Hover-activated positive/negative rating widgets routed seamlessly to the FastAPI database to collect AI performance metrics directly inline.
+### Chat
+
+- **Real-time token streaming** — custom SSE reader parses `data: {...}` chunks and appends tokens to the message in real-time with zero DOM-latency
+- **Optimistic UI** — user message appears instantly before the backend responds
+- **Stop generation** — the send button switches to a ■ Stop button while streaming; clicking it aborts the fetch stream mid-response
+- **Enter to send** — `Enter` submits, `Shift+Enter` creates a newline
+- **Model selector** — dropdown in top-right corner to switch LLM per message:
+  - Gemini 3.1 Flash Lite
+  - GPT-4o Mini *(default)*
+  - Claude Haiku 4.5
+  - GPT-4o
+  - Gemini 2.5 Flash Lite
+  - Claude Sonnet 4.6
+- **Agent status badges** — animated pill badges appear above the response while the backend LangGraph agent is running tools (e.g. "Running search buffett letters..."), and flip to a ✓ checkmark when the tool finishes
+- **Full Markdown rendering** — responses render headings, bold, code blocks, tables (GFM), and links
+- **Error toast** — network or API errors surface as a dismissable Sonner toast
+
+### Message Bubbles
+
+- User messages: right-aligned, purple (`#5942E9`) background
+- Assistant messages: left-aligned, white card with `ZimShire` + brain icon header
+- **Thumbs feedback** — 👍 / 👎 buttons below every assistant message; clicking posts to `/api/feedback` (stored in PostgreSQL via the backend); shows success/error toast
+
+### Sidebar
+
+- **Chat history** — loads all past conversations via SWR (`/api/history`); auto-refreshes on focus
+- **Active chat highlight** — selected conversation shown in purple
+- **Resume conversation** — clicking a history item fetches and restores the full message thread (`/api/history/{id}`)
+- **Delete chat** — hover any conversation to reveal a 🗑 trash icon; confirms before calling `DELETE /api/history/{id}`; if the active chat is deleted, resets to a fresh session
+- **New Chat button** — clears messages and resets conversation ID
+- **User avatar + name** — initials shown from the NextAuth session
+- **Sign Out** — calls `signOut()` and redirects to `/login`
+
+### Authentication
+
+- **Protected routes** — unauthenticated users are redirected to `/login` automatically
+- **Mock credentials**: username `admin`, password `zimshire` (configured in `src/lib/auth.ts`)
+- **JWT session** — NextAuth stores session in a signed JWT cookie; no database required
+- **Server-side proxy** — all `/api/*` Next.js routes verify the session before forwarding to FastAPI; the `BACKEND_API_KEY` is injected server-side and never exposed to the browser
+
+### Security
+
+- The FastAPI `X-API-Key` header is injected only from the Next.js server runtime via `process.env.BACKEND_API_KEY`
+- All API route handlers call `getServerSession()` before proxying — unauthenticated requests get `401` before any backend call is made
 
 ## Local Setup
 
 ### Prerequisites
 
-You must be running the FastAPI backend locally beforehand. Make sure your `.env.local` is set up with the corresponding API keys for the backend proxy:
+Backend must be running on `http://localhost:8000`. See [backend README](../zimshire/README.md) for setup.
 
-```env
-BACKEND_API_KEY=zimshire-dev-secret
-NEXTAUTH_SECRET=your-nextauth-secret-string
-NEXTAUTH_URL=http://localhost:3000
-```
-
-### Installation
+### Install & Run
 
 ```bash
-# Install packages
+cd zimshire-frontend
+cp .env.example .env.local   # then fill in values
 npm install
-
-# Run the dev server
-npm run dev
+npm run dev -- --port 3001
 ```
 
-The server will automatically boot up at `http://localhost:3000`. Hot-reloading is fully supported and React Server Components are natively utilized across proxy endpoints.
+Open **http://localhost:3001** and log in with `admin` / `zimshire`.
+
+### Environment Variables
+
+```env
+# Must match LITELLM_API_KEY in the backend .env
+BACKEND_API_KEY=zimshire-dev-secret
+
+# Any random string
+NEXTAUTH_SECRET=your-nextauth-secret-here
+
+# URL this frontend runs on
+NEXTAUTH_URL=http://localhost:3001
+```
+
+> **Note:** If you change the backend port or host, update the hardcoded `http://localhost:8000` in each `src/app/api/*/route.ts` file, or extract it to a `BACKEND_URL` env var.
+
+## Project Structure
+
+```
+src/
+├── app/
+│   ├── page.tsx              # Main chat page (SSE parser, model selector, optimistic UI)
+│   ├── login/page.tsx        # Login form
+│   ├── layout.tsx            # Root layout (SessionProvider, Toaster)
+│   └── api/
+│       ├── auth/[...nextauth]/ # NextAuth handler
+│       ├── chat/route.ts       # POST → /v1/chat/completions (streams back SSE)
+│       ├── feedback/route.ts   # POST → /v1/feedback
+│       └── history/
+│           ├── route.ts        # GET → /v1/conversations
+│           └── [id]/route.ts   # GET + DELETE → /v1/conversations/{id}
+├── components/
+│   ├── Chat/MessageBubble.tsx  # Message rendering + feedback thumbs
+│   ├── Layout/Sidebar.tsx      # Chat history, new chat, sign out
+│   └── ui/                     # shadcn/ui primitives (button, textarea, scroll-area…)
+└── lib/
+    ├── auth.ts                 # NextAuth config + mock credentials
+    └── utils.ts                # cn() helper
+```
